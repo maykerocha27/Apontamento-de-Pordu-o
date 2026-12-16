@@ -60,6 +60,7 @@
   button.x-remover:disabled { opacity:.5; cursor:not-allowed; }
   td.num { font-weight:700; }
   td.qtd { font-family:'JetBrains Mono',monospace; }
+  td.qtd-hist { font-family:'JetBrains Mono',monospace; font-weight:700; color:var(--roxo-escuro); }
   .vazio { padding:26px; text-align:center; color:var(--dim); }
   .rolagem { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; min-width:720px; }
@@ -176,7 +177,7 @@
     <div id="exportStatus" style="font-size:12px; color:var(--dim); margin:-8px 0 12px;"></div>
     <div class="rolagem">
       <table>
-        <thead><tr><th>Ordem de Produção</th><th>Início</th><th>Líder (início)</th><th>Término</th><th>Líder (término)</th><th>Duração</th><th>Status</th></tr></thead>
+        <thead><tr><th>Ordem de Produção</th><th>Qtde</th><th>Início</th><th>Líder (início)</th><th>Término</th><th>Líder (término)</th><th>Duração</th><th>Status</th></tr></thead>
         <tbody id="hist"></tbody>
       </table>
     </div>
@@ -389,10 +390,11 @@
       if (r.error) throw new Error(r.error.message);
       var linhas = (r.data || []).map(saida);
       if (!linhas.length) { setExportStatus("Nenhum apontamento nesse período.", true); return; }
-      var dados = [["Ordem de Produção", "Início", "Líder (Início)", "Término", "Líder (Término)", "Duração (min)", "Status"]];
+      var dados = [["Ordem de Produção", "Qtde", "Início", "Líder (Início)", "Término", "Líder (Término)", "Duração (min)", "Status"]];
       linhas.forEach(function (it) {
         dados.push([
           it.ordem,
+          it.qtd_kit != null ? it.qtd_kit : "",
           fmt(it.inicio) || "",
           it.lider_inicio || "",
           fmt(it.termino) || "",
@@ -402,7 +404,7 @@
         ]);
       });
       var ws = XLSX.utils.aoa_to_sheet(dados);
-      ws["!cols"] = [{ wch: 30 }, { wch: 18 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 14 }];
+      ws["!cols"] = [{ wch: 30 }, { wch: 10 }, { wch: 18 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 14 }, { wch: 14 }];
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Apontamentos");
       var nomeArquivo = "apontamentos_" + de + "_a_" + ate + ".xlsx";
@@ -425,6 +427,7 @@
       termino: row.termino,
       duracao_min: duracaoMin(row.inicio, row.termino),
       status: row.termino ? "Finalizado" : "Em andamento",
+      qtd_kit: row.qtd_kit != null ? row.qtd_kit : null,
     };
   }
 
@@ -436,7 +439,7 @@
     var ap = p._apontamento;
     var acao;
     if (!ap) {
-      acao = '<button type="button" class="ini-tab" data-pedido="' + esc(p.pedido) + '" data-cliente="' + esc(p.cliente) + '">Iniciar</button>';
+      acao = '<button type="button" class="ini-tab" data-pedido="' + esc(p.pedido) + '" data-cliente="' + esc(p.cliente) + '" data-qtd="' + (p.qtd_kit != null ? p.qtd_kit : "") + '">Iniciar</button>';
     } else if (!ap.termino) {
       acao = '<button type="button" class="fin-tab" data-id="' + esc(ap.id) + '">Finalizar</button>';
     } else {
@@ -450,7 +453,7 @@
 
   function linhaHist(it) {
     var pill = it.status === "Finalizado" ? '<span class="pill p-fim">Finalizado</span>' : '<span class="pill p-and">Em andamento</span>';
-    return '<tr><td class="ordem">' + esc(it.ordem) + '</td><td class="dh">' + esc(fmt(it.inicio) || "—") + '</td><td>' + esc(it.lider_inicio || "—") + '</td>' +
+    return '<tr><td class="ordem">' + esc(it.ordem) + '</td><td class="qtd-hist">' + (it.qtd_kit != null ? it.qtd_kit : "—") + '</td><td class="dh">' + esc(fmt(it.inicio) || "—") + '</td><td>' + esc(it.lider_inicio || "—") + '</td>' +
       '<td class="dh">' + esc(fmt(it.termino) || "—") + '</td><td>' + esc(it.lider_termino || "—") + '</td>' +
       '<td class="dh">' + duracaoTxt(it.duracao_min) + '</td><td>' + pill + '</td></tr>';
   }
@@ -502,18 +505,29 @@
     if (pausaAbertaAtual) pausaAlmocoMin += Math.max(0, Math.round((new Date() - new Date(pausaAbertaAtual.inicio)) / 60000));
     horasParadasMin = Math.max(0, horasParadasMin - pausaAlmocoMin);
 
-    // casa cada pedido de hoje com o apontamento correspondente (se já tiver um) --
-    // só considera apontamentos de HOJE, senão um pedido novo que reusa o mesmo
-    // número de um pedido de um dia anterior (já finalizado naquele dia) ia
-    // aparecer errado como "já finalizado" sem ninguém ter mexido nele hoje
+    // casa cada pedido com o apontamento correspondente mais recente -- mas só
+    // considera apontamentos registrados DEPOIS que o pedido entrou na lista
+    // (inicio >= atualizado_em do pedido). Isso resolve dois problemas de uma
+    // vez: (1) se o pedido foi carregado e finalizado ONTEM e ninguém limpou a
+    // lista hoje de manhã, ele continua reconhecido como finalizado e some da
+    // lista de pendentes, em vez de voltar a aparecer como "Iniciar"; (2) um
+    // pedido novo que por acaso reusa o mesmo número/cliente de um pedido BEM
+    // mais antigo (de antes dele ter sido carregado) não aparece errado como
+    // "já finalizado" sem ninguém ter mexido nele.
     var porOrdemTexto = {};
     saidas.forEach(function (it) {
-      if (!ehHoje(it.inicio)) return;
       var k = norm(it.ordem);
-      if (!porOrdemTexto[k] || (it.inicio || "") > (porOrdemTexto[k].inicio || "")) porOrdemTexto[k] = it;
+      if (!porOrdemTexto[k]) porOrdemTexto[k] = [];
+      porOrdemTexto[k].push(it);
     });
     pedidosHoje.forEach(function (p) {
-      p._apontamento = porOrdemTexto[norm(p.pedido + " - " + p.cliente)] || null;
+      var lista = porOrdemTexto[norm(p.pedido + " - " + p.cliente)] || [];
+      var melhor = null;
+      lista.forEach(function (it) {
+        if (p.atualizado_em && (it.inicio || "") < p.atualizado_em) return;
+        if (!melhor || (it.inicio || "") > (melhor.inicio || "")) melhor = it;
+      });
+      p._apontamento = melhor;
     });
 
     // totais de kits: Roteiro = soma de todos os pedidos de hoje; Produzido =
@@ -578,7 +592,7 @@
     $("nHist").textContent = saidasHoje.length || "";
     $("hist").innerHTML = saidasHoje.length
       ? saidasHoje.map(linhaHist).join("")
-      : '<tr><td colspan="7" class="vazio">Nenhum apontamento registrado hoje ainda.</td></tr>';
+      : '<tr><td colspan="8" class="vazio">Nenhum apontamento registrado hoje ainda.</td></tr>';
 
     // sugestões: primeiro os pedidos de hoje (carregados da planilha do Maxiprod),
     // depois nomes já usados antes que não estejam nessa lista
@@ -666,7 +680,7 @@
     }
   }
 
-  async function iniciar(ordem, btn, aoSucesso) {
+  async function iniciar(ordem, btn, aoSucesso, qtd) {
     if (!ordem) { mostrarErro("Digite o nome da Ordem de Produção."); return; }
     var nordem = norm(ordem);
     var jaAberta = itens.find(function (it) { return !it.termino && norm(it.ordem) === nordem; });
@@ -676,7 +690,8 @@
     }
     if (btn) btn.disabled = true;
     try {
-      var r = await db.from("apontamentos").insert({ ordem: ordem, lider_inicio: lider() }).select().single();
+      var qtdNum = qtd !== undefined && qtd !== null && qtd !== "" ? Number(qtd) : null;
+      var r = await db.from("apontamentos").insert({ ordem: ordem, lider_inicio: lider(), qtd_kit: qtdNum }).select().single();
       if (r.error) throw new Error(r.error.message);
       mostrarErro("");
       if (aoSucesso) aoSucesso();
@@ -693,8 +708,8 @@
     iniciar(ordem, $("bIniciar"), function () { $("ordem").value = ""; });
   }
 
-  function iniciarPedido(pedido, cliente, btn) {
-    iniciar(pedido + " - " + cliente, btn);
+  function iniciarPedido(pedido, cliente, btn, qtd) {
+    iniciar(pedido + " - " + cliente, btn, null, qtd);
   }
 
   async function finalizarOrdem(id, btn) {
@@ -746,7 +761,7 @@
     var br = e.target.closest("[data-remover]");
     if (br) { removerPedido(br.getAttribute("data-remover"), br); return; }
     var bi = e.target.closest("[data-pedido]");
-    if (bi) { iniciarPedido(bi.getAttribute("data-pedido"), bi.getAttribute("data-cliente"), bi); return; }
+    if (bi) { iniciarPedido(bi.getAttribute("data-pedido"), bi.getAttribute("data-cliente"), bi, bi.getAttribute("data-qtd")); return; }
     var bf = e.target.closest("[data-id]");
     if (bf) { finalizarOrdem(bf.getAttribute("data-id"), bf); return; }
   });
