@@ -544,10 +544,20 @@
       p._apontamento = melhor;
     });
 
-    // totais de kits: Roteiro = soma de todos os pedidos de hoje; Produzido =
+    // pedidos que realmente contam pros quadradinhos de hoje: carregados hoje,
+    // OU ainda pendentes (mesmo que carregados em outro dia -- ainda é trabalho
+    // em aberto). Fica de fora só o que é de outro dia E já foi finalizado --
+    // isso é lixo antigo parado na lista (ninguém limpou), não conta mais.
+    var pedidosRelevantes = pedidosHoje.filter(function (p) {
+      var pendente = !(p._apontamento && p._apontamento.termino);
+      var carregadoHoje = p.atualizado_em ? ehHoje(p.atualizado_em) : false;
+      return pendente || carregadoHoje;
+    });
+
+    // totais de kits: Roteiro = soma dos pedidos relevantes de hoje; Produzido =
     // soma só dos pedidos já finalizados; Faltam = o que resta dos dois
     var kitsRoteiro = 0, kitsProduzido = 0;
-    pedidosHoje.forEach(function (p) {
+    pedidosRelevantes.forEach(function (p) {
       var q = Number(p.qtd_kit) || 0;
       kitsRoteiro += q;
       if (p._apontamento && p._apontamento.termino) kitsProduzido += q;
@@ -555,7 +565,7 @@
     var kitsFaltam = Math.max(0, kitsRoteiro - kitsProduzido);
 
     $("tiles").innerHTML =
-      '<div class="tile"><b>' + fmtNum(pedidosHoje.length) + '</b><span>Pedidos do Dia</span></div>' +
+      '<div class="tile"><b>' + fmtNum(pedidosRelevantes.length) + '</b><span>Pedidos do Dia</span></div>' +
       '<div class="tile"><b>' + andamento.length + '</b><span>Em andamento</span></div>' +
       '<div class="tile"><b>' + finalizados.length + '</b><span>Finalizadas</span></div>' +
       '<div class="tile"><b>' + saidasHoje.length + '</b><span>Ordens Apontadas</span></div>' +
