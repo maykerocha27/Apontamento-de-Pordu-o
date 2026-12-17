@@ -431,8 +431,13 @@
     };
   }
 
-  function linhaRoteiroHeader(nome, qtdPedidos) {
-    return '<tr class="roteiro-header"><td colspan="7">' + esc(nome) + '<small>' + qtdPedidos + ' pedido' + (qtdPedidos === 1 ? "" : "s") + '</small></td></tr>';
+  function linhaRoteiroHeader(nome, qtdPedidos, stats) {
+    var kitsTxt = "";
+    if (stats) {
+      var faltam = Math.max(0, stats.kitsRoteiro - stats.kitsProduzido);
+      kitsTxt = '<small>' + fmtNum(stats.kitsRoteiro) + ' kits · ' + fmtNum(stats.kitsProduzido) + ' produzidos · ' + fmtNum(faltam) + ' faltando</small>';
+    }
+    return '<tr class="roteiro-header"><td colspan="7">' + esc(nome) + '<small>' + qtdPedidos + ' pedido' + (qtdPedidos === 1 ? "" : "s") + '</small>' + kitsTxt + '</td></tr>';
   }
 
   function linhaPedido(p) {
@@ -565,6 +570,19 @@
       porRoteiro[nome].push(p);
     });
 
+    // subtotal de kits POR roteiro (conta todos os pedidos daquele roteiro,
+    // inclusive os já finalizados -- não só os pendentes), pra separar visualmente
+    // um roteiro antigo (ex: pendente de ontem que não foi limpo) do roteiro de
+    // hoje, mesmo que os dois apareçam juntos no total geral dos quadradinhos
+    var statsRoteiro = {};
+    pedidosHoje.forEach(function (p) {
+      var nome = p.roteiro || "Roteiro 1";
+      if (!statsRoteiro[nome]) statsRoteiro[nome] = { kitsRoteiro: 0, kitsProduzido: 0 };
+      var q = Number(p.qtd_kit) || 0;
+      statsRoteiro[nome].kitsRoteiro += q;
+      if (p._apontamento && p._apontamento.termino) statsRoteiro[nome].kitsProduzido += q;
+    });
+
     function compararPedidos(a, b) {
       var ea = a.entrega || null, eb = b.entrega || null;
       if (ea !== eb) {
@@ -583,7 +601,7 @@
     } else {
       $("pedidos").innerHTML = roteirosOrdem.map(function (nome) {
         var lista = porRoteiro[nome].slice().sort(compararPedidos);
-        return linhaRoteiroHeader(nome, lista.length) + lista.map(linhaPedido).join("");
+        return linhaRoteiroHeader(nome, lista.length, statsRoteiro[nome]) + lista.map(linhaPedido).join("");
       }).join("");
     }
 
