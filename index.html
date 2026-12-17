@@ -471,6 +471,15 @@
     return d.getFullYear() === h.getFullYear() && d.getMonth() === h.getMonth() && d.getDate() === h.getDate();
   }
 
+  // dia (YYYY-MM-DD, no fuso local) em que um pedido foi carregado -- usado
+  // pra separar um "Roteiro 2" de ontem de um "Roteiro 2" de hoje, já que o
+  // nome do roteiro sozinho pode se repetir em dias diferentes
+  function chaveDia(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  }
+
   function render() {
     var saidas = itens.map(saida);
     // os cards de cima (Em andamento/Finalizadas/Total de ordens) são do dia --
@@ -562,12 +571,26 @@
     // 2º em ordem decrescente pelo número do pedido (critério de desempate).
     // pedidos já finalizados saem dessa tabela (eles já aparecem no Histórico
     // embaixo, não tem necessidade de repetir aqui).
+    // agrupa por (nome do roteiro + dia em que foi carregado) -- não só pelo
+    // nome, porque o mesmo nome ("Roteiro 1", "Roteiro 2"...) se repete em
+    // dias diferentes, e sem o dia um pendente antigo "Roteiro 2" se misturava
+    // com todo o histórico já produzido daquele mesmo nome em dias anteriores
     var pendentes = pedidosHoje.filter(function (p) { return !(p._apontamento && p._apontamento.termino); });
-    var roteirosOrdem = [], porRoteiro = {};
+    var roteirosOrdem = [], porRoteiro = {}, nomeExibicao = {};
+    var hojeIso = hojeISODate();
+    function chaveRoteiro(p) {
+      return (p.roteiro || "Roteiro 1") + "||" + (p.atualizado_em ? chaveDia(p.atualizado_em) : "");
+    }
     pendentes.forEach(function (p) {
-      var nome = p.roteiro || "Roteiro 1";
-      if (!porRoteiro[nome]) { porRoteiro[nome] = []; roteirosOrdem.push(nome); }
-      porRoteiro[nome].push(p);
+      var chave = chaveRoteiro(p);
+      if (!porRoteiro[chave]) {
+        porRoteiro[chave] = [];
+        roteirosOrdem.push(chave);
+        var base = p.roteiro || "Roteiro 1";
+        var dia = p.atualizado_em ? chaveDia(p.atualizado_em) : "";
+        nomeExibicao[chave] = (dia && dia !== hojeIso) ? (base + " (carregado " + dataBr(dia) + ")") : base;
+      }
+      porRoteiro[chave].push(p);
     });
 
     // subtotal de kits POR roteiro (conta todos os pedidos daquele roteiro,
@@ -576,11 +599,11 @@
     // hoje, mesmo que os dois apareçam juntos no total geral dos quadradinhos
     var statsRoteiro = {};
     pedidosHoje.forEach(function (p) {
-      var nome = p.roteiro || "Roteiro 1";
-      if (!statsRoteiro[nome]) statsRoteiro[nome] = { kitsRoteiro: 0, kitsProduzido: 0 };
+      var chave = chaveRoteiro(p);
+      if (!statsRoteiro[chave]) statsRoteiro[chave] = { kitsRoteiro: 0, kitsProduzido: 0 };
       var q = Number(p.qtd_kit) || 0;
-      statsRoteiro[nome].kitsRoteiro += q;
-      if (p._apontamento && p._apontamento.termino) statsRoteiro[nome].kitsProduzido += q;
+      statsRoteiro[chave].kitsRoteiro += q;
+      if (p._apontamento && p._apontamento.termino) statsRoteiro[chave].kitsProduzido += q;
     });
 
     function compararPedidos(a, b) {
@@ -599,9 +622,9 @@
     } else if (!roteirosOrdem.length) {
       $("pedidos").innerHTML = '<tr><td colspan="7" class="vazio">Todos os pedidos de hoje já foram finalizados -- confira no Histórico embaixo.</td></tr>';
     } else {
-      $("pedidos").innerHTML = roteirosOrdem.map(function (nome) {
-        var lista = porRoteiro[nome].slice().sort(compararPedidos);
-        return linhaRoteiroHeader(nome, lista.length, statsRoteiro[nome]) + lista.map(linhaPedido).join("");
+      $("pedidos").innerHTML = roteirosOrdem.map(function (chave) {
+        var lista = porRoteiro[chave].slice().sort(compararPedidos);
+        return linhaRoteiroHeader(nomeExibicao[chave], lista.length, statsRoteiro[chave]) + lista.map(linhaPedido).join("");
       }).join("");
     }
 
